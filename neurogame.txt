@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Simulador Neurocognitivo: Redes y Dopamina</title>
+<style>
+        body { margin: 0; background: #060913; color: white; font-family: 'Segoe UI', sans-serif; overflow: hidden; }
+        #interface { position: absolute; top: 20px; left: 20px; pointer-events: none; }
+        .title { color: #38bdf8; font-size: 26px; font-weight: bold; text-transform: uppercase; margin-bottom: 5px; }
+        .data { font-size: 16px; margin-bottom: 5px; color: #94a3b8; }
+        #progress-container { width: 250px; height: 8px; background: #1e293b; border-radius: 4px; margin-top: 10px; overflow: hidden; }
+        #progress-bar { width: 100%; height: 100%; background: #38bdf8; }
+        #card-bavelier { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #111827; padding: 40px; border-radius: 16px; border: 3px solid #38bdf8; text-align: center; width: 420px; box-shadow: 0 0 40px rgba(0,0,0,0.8); }
+        .points { font-size: 54px; color: #22d3ee; font-weight: bold; margin: 15px 0; }
+        button { background: #38bdf8; border: none; padding: 12px 24px; border-radius: 6px; cursor: pointer; font-weight: bold; color: #060913; font-size: 14px; }
+        button:hover { background: #22d3ee; }
+</style>
+</head>
+<body>
+ 
+    <div id="interface">
+<div id="current-phase" class="title">Fase 1: Conectividad</div>
+<div class="data">Neuronas en Red: <span id="txt-neurons">0</span></div>
+<div class="data">Dopamina Recogida: <span id="txt-dopa">0</span> / 8</div>
+<div id="progress-container"><div id="progress-bar"></div></div>
+</div>
+ 
+    <div id="card-bavelier">
+<h2>Reporte Final de Bavelier</h2>
+<div id="academic-result" style="font-size: 22px; font-weight: bold; margin-bottom: 10px;"></div>
+<div class="points" id="final-points">0</div>
+<p style="letter-spacing: 2px; font-size: 12px; color: #94a3b8;">PUNTOS BAVELIER</p>
+<div id="neuro-summary" style="text-align: left; margin: 20px 0; font-size: 14px; line-height: 1.6; background: #1f2937; padding: 15px; border-radius: 8px;"></div>
+<button onclick="location.reload()">Repetir Experimento</button>
+</div>
+ 
+    <canvas id="canvasNeuro"></canvas>
+ 
+<script>
+const canvas = document.getElementById('canvasNeuro');
+const ctx = canvas.getContext('2d');
+ 
+function resize() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+ 
+// --- ESTADOS DEL EXPERIMENTO ---
+let phase = 1;
+let totalDuration = 45; // 15 segundos por fase
+let timeRemaining = totalDuration;
+let dopaCount = 0;
+let passedExams = 0;
+let failedExams = 0;
+ 
+const player = { x: canvas.width/2, y: canvas.height/2, radius: 18, speedFactor: 1 };
+const network = []; // Guardará las neuronas capturadas
+ 
+// Control del cursor suavizado según la fase y dopamina
+const mouseTarget = { x: canvas.width/2, y: canvas.height/2 };
+window.addEventListener('mousemove', e => {
+    mouseTarget.x = e.clientX;
+    mouseTarget.y = e.clientY;
+});
+ 
+// --- CLASE OBJETO CAÍDO (ELEMENTOS NO CONTINUOS) ---
+class FallingObject {
+    constructor(type) {
+        this.type = type; // 'white_neuron', 'dopamine', 'exam'
+        this.spawn();
+        // Evitar que caigan todos a la vez al inicio: desfase de altura
+        this.y = -Math.random() * canvas.height; 
+    }
+ 
+    spawn() {
+        this.x = Math.random() * (canvas.width - 40) + 20;
+        this.y = -30;
+        this.speed = Math.random() * 1.5 + 2;
+        this.radius = this.type === 'dopamine' ? 12 : 8;
+        this.w = 18; // Para el examen
+        this.h = 24;
+        this.alive = true;
+    }
+ 
+    update() {
+        if (!this.alive) return;
+        this.y += this.speed;
+ 
+        // Si sale de la pantalla
+        if (this.y > canvas.height + 30) {
+            if (this.type === 'exam') failedExams++;
+            this.spawn();
+        }
+ 
+        // 1. Colisión directa con la neurona jugador
+        let distToPlayer = Math.hypot(this.x - player.x, this.y - player.y);
+        if (distToPlayer < player.radius + (this.type === 'exam' ? 12 : this.radius)) {
+            this.collect();
+            return;
+        }
+ 
+        // 2. Colisión con la RED de neuronas (Solo si se mantiene activa: <= 8 dopaminas y Fase 3)
+        if (phase === 3 && dopaCount <= 8 && this.type === 'exam') {
+            for (let node of network) {
+                let distToNode = Math.hypot(this.x - node.x, this.y - node.y);
+                if (distToNode < node.radius + 10) {
+                    this.collect();
+                    break;
+                }
+            }
+        }
+    }
+ 
+    collect() {
+        this.alive = false;
+        if (this.type === 'white_neuron') {
+            // Añadir a la red física
+            network.push({
+                x: player.x + (Math.random() - 0.5) * 80,
+                y: player.y + (Math.random() - 0.5) * 80,
+                radius: 6,
+                targetX: (Math.random() - 0.5) * 100,
+                targetY: (Math.random() - 0.5) * 100
+            });
+            player.radius += 0.8; // La neurona jugador crece
+        } else if (this.type === 'dopamine') {
+            dopaCount++;
+        } else if (this.type === 'exam') {
+            passedExams++;
+        }
+        this.spawn();
+    }
+ 
+    draw() {
+        if (!this.alive || this.y < 0) return;
+        ctx.beginPath();
+        if (this.type === 'white_neuron') {
+            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#ffffff';
+            ctx.shadowBlur = 10; ctx.shadowColor = '#ffffff';
+            ctx.fill();
+        } else if (this.type === 'dopamine') {
+            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#f59e0b';
+            ctx.shadowBlur = 15; ctx.shadowColor = '#f59e0b';
+            ctx.fill();
+        } else if (this.type === 'exam') {
+            ctx.rect(this.x - this.w/2, this.y - this.h/2, this.w, this.h);
+            ctx.fillStyle = '#e2e8f0';
+            ctx.strokeStyle = '#475569';
+            ctx.lineWidth = 1;
+            ctx.fill();
+            ctx.stroke();
+        }
+        ctx.closePath();
+        ctx.shadowBlur = 0;
+    }
+}
+ 
+// --- CREACIÓN DE ELEMENTOS SEPARADOS ---
+const elements = [];
+// Fase 1: Pocas dopaminas, muchas neuronas blancas
+for(let i=0; i<12; i++) elements.push(new FallingObject('white_neuron'));
+for(let i=0; i<3; i++) elements.push(new FallingObject('dopamine'));
+ 
+// --- BUCLE DE ACTUALIZACIÓN ---
+function loop() {
+    if (phase === 4) return;
+ 
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+ 
+    // Sistema de tiempos y transiciones de fase
+    timeRemaining -= 1/60;
+    document.getElementById('progress-bar').style.width = (timeRemaining / totalDuration) * 100 + "%";
+    document.getElementById('txt-neurons').innerText = network.length;
+    document.getElementById('txt-dopa').innerText = dopaCount;
+ 
+    if (timeRemaining < 30 && phase === 1) {
+        phase = 2;
+        document.getElementById('current-phase').innerText = "Fase 2: Incremento Dopamina";
+        // Añadir más dopamina en fase 2 de forma escalonada
+        for(let i=0; i<5; i++) elements.push(new FallingObject('dopamine'));
+    } 
+    else if (timeRemaining < 15 && phase === 2) {
+        phase = 3;
+        document.getElementById('current-phase').innerText = "Fase 3: Evaluación (Exámenes)";
+        // Limpiar elementos viejos y añadir exámenes
+        elements.length = 0;
+        for(let i=0; i<10; i++) elements.push(new FallingObject('exam'));
+        // Aplicar penalizaciones mecánicas si excede las 8 dopaminas
+        if (dopaCount > 8) {
+            player.speedFactor = 0.15; // Ralentización masiva del cursor
+            network.length = 0;        // Desintegración absoluta de la red de neuronas
+        }
+    }
+    if (timeRemaining <= 0) {
+        endExperiment();
+        return;
+    }
+ 
+    // Actualizar físicas del jugador (Neurona principal)
+    let lag = (phase === 3 && dopaCount > 8) ? 0.015 : 0.12; 
+    player.x += (mouseTarget.x - player.x) * lag * player.speedFactor;
+    player.y += (mouseTarget.y - player.y) * lag * player.speedFactor;
+ 
+    // Actualizar y dibujar elementos cayendo
+    elements.forEach(el => { el.update(); el.draw(); });
+ 
+    // Actualizar posiciones de la Red Sináptica (Si sigue existiendo)
+    if (network.length > 0) {
+        network.forEach(node => {
+            let idealX = player.x + node.targetX;
+            let idealY = player.y + node.targetY;
+            node.x += (idealX - node.x) * 0.1;
+            node.y += (idealY - node.y) * 0.1;
+        });
+ 
+        // Dibujar Conexiones "Todos con todos" (Auténtica red neuronal)
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+        ctx.lineWidth = 1.5;
+        // Líneas desde el jugador a cada nodo
+        network.forEach(node => {
+            ctx.beginPath(); ctx.moveTo(player.x, player.y); ctx.lineTo(node.x, node.y); ctx.stroke();
+        });
+        // Líneas inter-nodales cruzadas (malla compleja)
+        for (let i = 0; i < network.length; i++) {
+            for (let j = i + 1; j < network.length; j++) {
+                ctx.beginPath();
+                ctx.moveTo(network[i].x, network[i].y);
+                ctx.lineTo(network[j].x, network[j].y);
+                ctx.stroke();
+            }
+        }
+ 
+        // Dibujar los nodos físicos de la red
+        network.forEach(node => {
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#0ea5e9';
+            ctx.fill();
+        });
+    }
+ 
+    // Dibujar Neurona Jugador con sus accesorios cosméticos por dopamina
+    drawPlayerWithSpecs();
+ 
+    requestAnimationFrame(loop);
+}
+ 
+function drawPlayerWithSpecs() {
+    ctx.save();
+    ctx.translate(player.x, player.y);
+ 
+    // Esqueleto base de la neurona
+    ctx.beginPath();
+    ctx.arc(0, 0, player.radius, 0, Math.PI * 2);
+    ctx.fillStyle = (phase === 3 && dopaCount > 8) ? '#334155' : '#8b5cf6';
+    ctx.shadowBlur = 15; ctx.shadowColor = '#8b5cf6';
+    ctx.fill();
+    ctx.closePath();
+    ctx.shadowBlur = 0;
+ 
+    // ELEMENTOS COSMÉTICOS DIVERTIDOS (Hasta 6 niveles cumulativos)
+    if (dopaCount >= 1) { // 1. Sonrisa
+        ctx.strokeStyle = 'white'; ctx.lineWidth = 2.5; ctx.beginPath();
+        ctx.arc(0, 4, player.radius*0.4, 0, Math.PI); ctx.stroke();
+    }
+    if (dopaCount >= 2) { // 2. Ojos alegres / Gafas de sol
+        ctx.fillStyle = '#000000';
+        ctx.beginPath(); ctx.arc(-7, -4, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(7, -4, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'black'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(-12, -4); ctx.lineTo(12, -4); ctx.stroke();
+    }
+    if (dopaCount >= 3) { // 3. Orejas divertidas
+        ctx.fillStyle = '#ec4899';
+        ctx.beginPath(); ctx.arc(-player.radius, -player.radius*0.6, 8, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.arc(player.radius, -player.radius*0.6, 8, 0, Math.PI*2); ctx.fill();
+    }
+    if (dopaCount >= 4) { // 4. Pelo alocado
+        ctx.strokeStyle = '#eab308'; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(-10, -player.radius); ctx.lineTo(-15, -player.radius-12); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, -player.radius); ctx.lineTo(0, -player.radius-16); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(10, -player.radius); ctx.lineTo(15, -player.radius-12); ctx.stroke();
+    }
+    if (dopaCount >= 5) { // 5. Coloretes / Brillo en las mejillas
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.6)';
+        ctx.beginPath(); ctx.arc(-11, 4, 4, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.arc(11, 4, 4, 0, Math.PI*2); ctx.fill();
+    }
+    if (dopaCount >= 6) { // 6. Sombrero de fiesta / Corona de puntos
+        ctx.fillStyle = '#10b981';
+        ctx.beginPath();
+        ctx.moveTo(-12, -player.radius+2);
+        ctx.lineTo(0, -player.radius-22);
+        ctx.lineTo(12, -player.radius+2);
+        ctx.fill();
+    }
+ 
+    ctx.restore();
+}
+ 
+function endExperiment() {
+    phase = 4;
+    document.getElementById('card-bavelier').style.display = 'block';
+ 
+    // Cálculo matemático de rendimiento (Puntos Bavelier)
+    const bavelierPoints = (network.length * 25) + (passedExams * 100) - (failedExams * 50) - (dopaCount > 8 ? 300 : 0);
+    document.getElementById('final-points').innerText = Math.max(0, bavelierPoints);
+ 
+    const isOverloaded = dopaCount > 8;
+    const academicSuccess = passedExams >= failedExams && !isOverloaded;
+ 
+    if (academicSuccess) {
+        document.getElementById('academic-result').innerText = "¡APROBADO CON ÉXITO!";
+        document.getElementById('academic-result').style.color = "#22c55e";
+    } else {
+        document.getElementById('academic-result').innerText = "SUSPENSO NEUROCOGNITIVO";
+        document.getElementById('academic-result').style.color = "#ef4444";
+    }
+ 
+    document.getElementById('neuro-summary').innerHTML = `
+        • <strong>Malla Sináptica final:</strong> ${isOverloaded ? "0 (Red destruida)" : network.length + " interconexiones activas"} <br>
+        • <strong>Dopamina acumulada:</strong> ${dopaCount} unidades <br>
+        • <strong>Exámenes salvados por la red/jugador:</strong> ${passedExams} <br>
+        • <strong>Exámenes perdidos:</strong> ${failedExams} <br><br>
+<strong>Conclusión científica:</strong> ${isOverloaded ? 
+        "Excediste el umbral crítico (>8 dopaminas). El sistema de recompensa bloqueó el córtex prefrontal, eliminando la plasticidad estructural (red) y ralentizando drásticamente la capacidad psicomotora." : 
+        "Mantuviste un consumo equilibrado de dopamina. Tu red neuronal tridimensional actuó como un escudo de retención atencional, capturando los exámenes de forma eficiente."}
+    `;
+}
+ 
+loop();
+</script>
+</body>
+</html>
